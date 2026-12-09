@@ -145,7 +145,7 @@ function Room() {
             <h1
               data-stagger
               className="display mt-4 leading-[0.95]"
-              style={{ fontSize: "clamp(2.8rem, 7vw, 6rem)" }}
+              style={{ fontSize: "clamp(2.2rem, 7vw, 6rem)" }}
             >
               {ring.name}
             </h1>

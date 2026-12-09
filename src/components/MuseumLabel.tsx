@@ -25,7 +25,8 @@ export function MuseumLabel({ ring, huge = true }: { ring: Ring; huge?: boolean 
         className="display leading-[0.95]"
         style={{
           color: "var(--ink)",
-          fontSize: huge ? "clamp(2.8rem, 9vw, 9rem)" : "clamp(1.6rem, 3vw, 2.6rem)",
+          // the floor lets "L'INCONSTANTE" fit a 375px phone; above ~390px 9vw rules
+        fontSize: huge ? "clamp(2.2rem, 9vw, 9rem)" : "clamp(1.6rem, 3vw, 2.6rem)",
         }}
       >
         {ring.name}

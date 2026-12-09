@@ -1,3 +1,5 @@
+import type { Cut } from "@/components/scene/marquise";
+
 export type Ring = {
   slug: string;
   numeral: string;
@@ -15,6 +17,10 @@ export type Ring = {
     tintAlt?: string;
     chromaticAberration: number;
     dark?: boolean;
+    /** how the marquise is faceted (defaults: brilliant, or cabochon if dark) */
+    cut?: Cut;
+    /** body-colour density: how strongly light is tinted on its way through */
+    absorb?: number;
   };
   atmosphere: {
     room: string;
@@ -42,9 +48,9 @@ export const rings: Ring[] = [
     type: "TYPE IIA",
     color: "D",
     clarity: "IF",
-    cut: "ANTIQUE CUSHION",
+    cut: "ANTIQUE MARQUISE",
     rarity: 97.1,
-    stone: { tint: "#F4F2EC", chromaticAberration: 0.08 },
+    stone: { tint: "#F4F2EC", chromaticAberration: 0.08, cut: "antique", absorb: 0.25 },
     atmosphere: {
       room: "#E9EDF3",
       particles: "#C7D2E4",
@@ -67,9 +73,9 @@ export const rings: Ring[] = [
     carat: "1.87 CT",
     type: "FANCY VIVID PINK",
     clarity: "VS1",
-    cut: "OVAL",
+    cut: "MARQUISE",
     rarity: 98.4,
-    stone: { tint: "#F0C6CF", chromaticAberration: 0.05 },
+    stone: { tint: "#F0C6CF", chromaticAberration: 0.05, cut: "brilliant", absorb: 2.4 },
     atmosphere: {
       room: "#F4E7EA",
       particles: "#DBA7B4",
@@ -92,9 +98,9 @@ export const rings: Ring[] = [
     carat: "3.05 CT",
     type: "FANCY DEEP BLUE · TYPE IIB",
     clarity: "VVS2",
-    cut: "EMERALD",
+    cut: "MARQUISE STEP CUT",
     rarity: 98.9,
-    stone: { tint: "#8FB3D9", chromaticAberration: 0.06 },
+    stone: { tint: "#8FB3D9", chromaticAberration: 0.06, cut: "step", absorb: 1.6 },
     atmosphere: {
       room: "#DEE7F0",
       particles: "#8FB3D9",
@@ -106,7 +112,7 @@ export const rings: Ring[] = [
     mythology:
       "Type IIb stones carry current; the sorters say they feel colder than the tray they sit in. Ondine came from below the waterline of the old workings.",
     story:
-      "A whisper of boron — one atom in a million — lets this stone conduct electricity, and lends it a blue that is not a colour so much as a depth. Emerald-cut against all advice, because the house wanted stillness rather than fire: long, quiet facets like water with the wind gone. Held to the ear it gives nothing back, and yet everyone who wears it says the same word. Cold. They say it the way one says it about the sea, meaning: alive.",
+      "A whisper of boron — one atom in a million — lets this stone conduct electricity, and lends it a blue that is not a colour so much as a depth. Step-cut against all advice, because the house wanted stillness rather than fire: long, quiet facets like water with the wind gone. Held to the ear it gives nothing back, and yet everyone who wears it says the same word. Cold. They say it the way one says it about the sea, meaning: alive.",
   },
   {
     slug: "nocturne",
@@ -117,9 +123,9 @@ export const rings: Ring[] = [
     carat: "5.53 CT",
     type: "CARBONADO",
     clarity: "OPAQUE",
-    cut: "CUSHION, UNFACETED DOME",
+    cut: "MARQUISE, UNFACETED DOME",
     rarity: 96.8,
-    stone: { tint: "#15151A", chromaticAberration: 0.02, dark: true },
+    stone: { tint: "#15151A", chromaticAberration: 0.02, dark: true, cut: "cabochon" },
     atmosphere: {
       room: "#BEC0BC",
       particles: "#55565A",
@@ -142,9 +148,9 @@ export const rings: Ring[] = [
     carat: "4.44 CT",
     type: "CHAMELEON, FANCY DARK GRAY-YELLOWISH GREEN",
     clarity: "SI1",
-    cut: "ROUND BRILLIANT",
+    cut: "MARQUISE BRILLIANT",
     rarity: 99.2,
-    stone: { tint: "#A8A874", tintAlt: "#8B9985", chromaticAberration: 0.07 },
+    stone: { tint: "#A8A874", tintAlt: "#8B9985", chromaticAberration: 0.07, cut: "brilliant", absorb: 2 },
     atmosphere: {
       room: "#EDEAD9",
       roomAlt: "#E0E5E1",

@@ -153,7 +153,7 @@ function Home() {
         for (let i = 0; i < 5; i++) {
           const d = Math.abs(p - (i + 1));
           const o = Math.max(0, 1 - d / 0.42);
-          fade(labels.current[i], o, (1 - o) * 42, 0.75);
+          fade(labels.current[i] ?? null, o, (1 - o) * 42, 0.75);
         }
 
         const co = Math.max(0, Math.min(1, (p - 5.35) / 0.5));

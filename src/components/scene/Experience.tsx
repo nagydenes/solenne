@@ -1,16 +1,18 @@
-import { ContactShadows, Environment, Lightformer } from "@react-three/drei";
-import { useFrame, useThree } from "@react-three/fiber";
-import { Bloom, DepthOfField, EffectComposer } from "@react-three/postprocessing";
-import { memo, useMemo, useRef, type RefObject } from "react";
+import { ContactShadows, Lightformer } from "@react-three/drei";
+import { createPortal, useFrame, useThree } from "@react-three/fiber";
+import { Bloom, EffectComposer } from "@react-three/postprocessing";
+import { memo, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import * as THREE from "three";
 
 import { rings, PORCELAIN } from "@/data/rings";
 import { keyframes, roomKeyframe, stage } from "@/lib/stage";
 import { Particles } from "./Particles";
-import { RingModel } from "./RingModel";
+import { RingModel, STONE_LIFT } from "./RingModel";
+import { SoftDofEffect } from "./SoftDof";
 
 const tmpA = new THREE.Vector3();
 const tmpB = new THREE.Vector3();
+const tmpC = new THREE.Vector3();
 const look = new THREE.Vector3();
 const roomColor = new THREE.Color(PORCELAIN);
 const roomTarget = new THREE.Color(PORCELAIN);
@@ -35,10 +37,52 @@ function lerpKey(path: number, mobile: boolean) {
   return { pos: tmpA, look: [lx, ly, lz] as const, focus: THREE.MathUtils.lerp(a.focus, b.focus, t) };
 }
 
+/** env cube edge — sharp enough for facet glints, cheap since it rarely renders */
+export const ENV_RES = 128;
+
 /**
- * The lighting rig, memoised. <Environment> builds a portal scene and a cube
- * target; re-rendering it on every station change tears that down and back up.
- * The refs are stable objects, so memo holds across Experience renders.
+ * The studio's walls: a soft porcelain tent, bright overhead and falling to a
+ * dark floor. Without it the cube is black between the lightformers, and gold
+ * and diamond alike read as black glass in a white room.
+ */
+const backdropMaterial = new THREE.ShaderMaterial({
+  side: THREE.BackSide,
+  depthWrite: false,
+  toneMapped: false,
+  uniforms: {
+    gain: { value: 1 },
+    top: { value: new THREE.Color(0.92, 0.9, 0.86) },
+    horizon: { value: new THREE.Color(0.52, 0.53, 0.52) },
+    ground: { value: new THREE.Color(0.035, 0.034, 0.032) },
+  },
+  vertexShader: /* glsl */ `
+    varying vec3 vDir;
+    void main() {
+      vDir = normalize(position);
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }`,
+  fragmentShader: /* glsl */ `
+    uniform float gain;
+    uniform vec3 top;
+    uniform vec3 horizon;
+    uniform vec3 ground;
+    varying vec3 vDir;
+    void main() {
+      float y = normalize(vDir).y;
+      vec3 c = y > 0.0 ? mix(horizon, top, smoothstep(0.0, 0.85, y)) : mix(horizon, ground, smoothstep(0.0, 0.35, -y));
+      gl_FragColor = vec4(c * gain, 1.0);
+    }`,
+});
+
+/**
+ * The lighting rig, memoised: a portal scene of lightformers captured into a
+ * cube that becomes scene.environment (gold reflections, and everything the
+ * diamonds see).
+ *
+ * drei's <Environment frames={Infinity}> re-captured it on every frame — six
+ * face renders plus a PMREM rebuild, half of all draw calls — although it only
+ * changes while the accent / key light are crossfading. Here it is captured
+ * only when those colours have actually moved, at most every other frame.
  */
 const Studio = memo(function Studio({
   keyLight,
@@ -47,8 +91,48 @@ const Studio = memo(function Studio({
   keyLight: RefObject<any>;
   accent: RefObject<any>;
 }) {
-  return (
-    <Environment resolution={32} frames={Infinity}>
+  const gl = useThree((s) => s.gl);
+  const scene = useThree((s) => s.scene);
+  const [virtual] = useState(() => new THREE.Scene());
+  const [rig] = useState(() => {
+    const fbo = new THREE.WebGLCubeRenderTarget(ENV_RES);
+    fbo.texture.type = THREE.HalfFloatType;
+    return { fbo, camera: new THREE.CubeCamera(0.1, 100, fbo) };
+  });
+  const last = useRef(new Float32Array(6).fill(-1));
+  const frame = useRef(0);
+
+  useLayoutEffect(() => {
+    scene.environment = rig.fbo.texture;
+    return () => {
+      scene.environment = null;
+      rig.fbo.dispose();
+    };
+  }, [scene, rig]);
+
+  useFrame(() => {
+    const k = (keyLight.current?.material as THREE.MeshBasicMaterial | undefined)?.color;
+    const a = (accent.current?.material as THREE.MeshBasicMaterial | undefined)?.color;
+    if (!k || !a) return;
+    frame.current++;
+    const s = last.current;
+    const first = s[0]! < 0;
+    if (!first && frame.current % 2) return;
+    const v = [k.r, k.g, k.b, a.r, a.g, a.b];
+    let moved = first;
+    for (let i = 0; i < 6 && !moved; i++) moved = Math.abs(v[i]! - s[i]!) > 0.004 * Math.max(1, v[i]!);
+    if (!moved) return;
+    // the tent dims with the key light (the room's DARK ↔ SUNLIGHT slider)
+    backdropMaterial.uniforms["gain"]!.value = Math.min(1.2, k.r / 2);
+    rig.camera.update(gl, virtual);
+    s.set(v);
+  });
+
+  return createPortal(
+    <>
+      <mesh scale={40} material={backdropMaterial}>
+        <sphereGeometry args={[1, 32, 16]} />
+      </mesh>
       {/* bright daylight studio */}
       <Lightformer
         ref={keyLight}
@@ -94,7 +178,8 @@ const Studio = memo(function Studio({
         position={[2.5, 2, -4]}
         scale={4}
       />
-    </Environment>
+    </>,
+    virtual,
   );
 });
 
@@ -105,26 +190,26 @@ const Studio = memo(function Studio({
  * The focus pull lives here so nothing outside needs a handle on the pass.
  */
 const Effects = memo(function Effects({ mobile }: { mobile: boolean }) {
-  const dof = useRef<any>(null);
+  const camera = useThree((s) => s.camera) as THREE.PerspectiveCamera;
+  const dof = useMemo(
+    () => (mobile ? null : new SoftDofEffect(camera, { focusDist: 10, focusRange: 2.6 })),
+    [camera, mobile],
+  );
+  useLayoutEffect(() => () => dof?.dispose(), [dof]);
 
   useFrame(() => {
-    const cocm = dof.current?.cocMaterial ?? dof.current?.circleOfConfusionMaterial;
-    if (!cocm) return;
-    const u = cocm.uniforms?.focusDistance;
-    if (u) u.value = THREE.MathUtils.lerp(u.value, stage.focus, 0.06);
-    else if ("focusDistance" in cocm)
-      cocm.focusDistance = THREE.MathUtils.lerp(cocm.focusDistance, stage.focus, 0.06);
+    if (dof) dof.focusDist = THREE.MathUtils.lerp(dof.focusDist, stage.focusWorld, 0.08);
   });
 
   return (
     <EffectComposer enableNormalPass={false} multisampling={0}>
-      {mobile ? (
-        <Bloom intensity={0.2} luminanceThreshold={0.9} mipmapBlur />
-      ) : (
+      {dof ? (
         <>
-          <DepthOfField ref={dof} focusDistance={0.05} focalLength={0.055} bokehScale={3} />
+          <primitive object={dof} dispose={null} />
           <Bloom intensity={0.2} luminanceThreshold={0.9} mipmapBlur />
         </>
+      ) : (
+        <Bloom intensity={0.2} luminanceThreshold={0.9} mipmapBlur />
       )}
     </EffectComposer>
   );
@@ -178,9 +263,10 @@ export const Experience = memo(function Experience({
     if (stage.mode === "room" && stage.slug) {
       const ri = rings.findIndex((r) => r.slug === stage.slug);
       const k = roomKeyframe(Math.max(0, ri), mobile);
-      goal.current.set(k.pos[0], k.pos[1], k.pos[2]);
+      // the camera rises with the stone, keeping it and the empty prongs in frame
       const rise = stage.extract * 1.1 * 0.62;
-      lookAt.current.set(k.look[0]!, k.look[1]! + rise * 0.9, k.look[2]!);
+      goal.current.set(k.pos[0], k.pos[1] + rise, k.pos[2]);
+      lookAt.current.set(k.look[0]!, k.look[1]! + rise * 1.45, k.look[2]!);
       stage.focus = k.focus;
     } else {
       const k = lerpKey(stage.path, mobile);
@@ -261,6 +347,19 @@ export const Experience = memo(function Experience({
       stage.hotspot.visible = false;
     }
 
+    // ---- focus pull: view depth of whatever the camera is addressing ----
+    const focusRing = subject ?? (stage.path <= 0.55 ? rings[0]! : null);
+    if (focusRing) {
+      const rise = stage.mode === "room" ? stage.extract * 1.1 * 0.62 : 0;
+      tmpC
+        .set(focusRing.position[0], focusRing.position[1] + STONE_LIFT + rise, focusRing.position[2])
+        .applyMatrix4(camera.matrixWorldInverse);
+      stage.focusWorld = Math.max(0.5, -tmpC.z);
+    } else {
+      // the collection overview keeps its authored (normalised) focus
+      stage.focusWorld = camera.near + stage.focus * (camera.far - camera.near);
+    }
+
     // ---- one shadow catcher, carried to whichever ring is being addressed ----
     // (mounting it per ring meant new render targets on every station change)
     const cast = subject ?? active;
@@ -307,16 +406,15 @@ export const Experience = memo(function Experience({
       {rings.map((r, i) => {
         const isSubject = mode === "room" && r.slug === slug;
         return (
-          <group key={r.slug} position={r.position} ref={setStation[i]}>
+          <group key={r.slug} position={r.position} ref={setStation[i]!}>
             <RingModel
               ring={r}
               focused={r.slug === focusedSlug}
-              // Transmission re-renders the scene into its own buffer every
-              // frame. Worth it for a still stone in a room; never worth it for
-              // one flying past mid-scroll, where the frame budget is spent.
+              // deeper internal tracing only for the still stone in a room
               hiQuality={isSubject && !r.stone.dark}
               float={!isSubject}
               subject={isSubject}
+              index={i}
             />
           </group>
         );
