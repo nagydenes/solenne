@@ -1,29 +1,25 @@
-# Welcome to your Lovable project
+# SOLENNE — The First Water
 
-This project was built with [Lovable](https://lovable.dev).
+An immersive 3D jewellery exhibition: five diamonds, five rooms, one visit.
+React Three Fiber scene with cast ring settings, custom diamond refraction and
+a scroll-driven camera.
 
-## Build with Lovable
+## Stack
 
-Open your project in the [Lovable editor](https://lovable.dev) and keep building.
-
-- **Ship faster**: describe what you want to build and Lovable handles the code.
-- **Stay in sync**: connect the project to GitHub and every change made in Lovable is committed straight to your repository.
-- **Full ownership**: this code is yours. Push to your repository and your changes sync back into Lovable, ready for your next prompt.
+- TanStack Start (React 19), prerendered to static HTML
+- three.js / React Three Fiber, postprocessing, GSAP, Lenis
+- Tailwind CSS v4, Vite 8, Bun
 
 ## Development
 
-Prefer working locally? You need Node.js and npm — [install with nvm](https://github.com/nvm-sh/nvm#installing-and-updating).
-
 ```sh
-git clone <this-repository-url>
-cd <repository-name>
-npm i
-npm run dev
+bun install
+bun run dev      # http://localhost:8080
+bun run build    # static site in dist/client
 ```
 
-## Built with
+## Deploy
 
-- TanStack Start
-- TypeScript
-- React
-- Tailwind CSS
+Every push to `main` builds the site with GitHub Actions and publishes
+`dist/client` to GitHub Pages (`.github/workflows/deploy.yml`). The build is
+served under `/<repo>/`; set `BASE_PATH=/` for a custom domain at the root.
