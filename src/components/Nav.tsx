@@ -2,7 +2,7 @@ import { Link } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 
 import { hover } from "./Cursor";
-import { stage } from "@/lib/stage";
+import { COLLECTION_EVENT, stage } from "@/lib/stage";
 
 const NUMERALS = ["—", "I", "II", "III", "IV", "V", "V"];
 
@@ -64,6 +64,11 @@ export function Nav() {
           <Link
             to="/"
             hash="collection"
+            // the panel is fixed: there is nothing to scroll into view, so
+            // the home page walks there itself (or starts there, from a room)
+            resetScroll={false}
+            hashScrollIntoView={false}
+            onClick={() => window.dispatchEvent(new Event(COLLECTION_EVENT))}
             className="mono hidden md:inline"
             onPointerEnter={() => hover("OPEN")}
             onPointerLeave={() => hover("")}

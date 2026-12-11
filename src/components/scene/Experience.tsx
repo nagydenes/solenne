@@ -6,9 +6,11 @@ import * as THREE from "three";
 
 import { rings, PORCELAIN } from "@/data/rings";
 import { keyframes, roomKeyframe, stage } from "@/lib/stage";
+import { jewelEnv } from "./metal";
 import { Particles } from "./Particles";
 import { RingModel, STONE_LIFT } from "./RingModel";
 import { SoftDofEffect } from "./SoftDof";
+import { warmTargets } from "./warm";
 
 const tmpA = new THREE.Vector3();
 const tmpB = new THREE.Vector3();
@@ -21,6 +23,7 @@ const tmpColor = new THREE.Color();
 /** scratch for the crossfades — allocating Colors inside useFrame churns the GC */
 const altColor = new THREE.Color();
 const DARK_WASH = new THREE.Color("#BEC0BC");
+const fillSaved = new THREE.Color();
 
 function lerpKey(path: number, mobile: boolean) {
   const keys = keyframes(mobile);
@@ -34,11 +37,20 @@ function lerpKey(path: number, mobile: boolean) {
   const lx = THREE.MathUtils.lerp(a.look[0], b.look[0], t);
   const ly = THREE.MathUtils.lerp(a.look[1], b.look[1], t);
   const lz = THREE.MathUtils.lerp(a.look[2], b.look[2], t);
-  return { pos: tmpA, look: [lx, ly, lz] as const, focus: THREE.MathUtils.lerp(a.focus, b.focus, t) };
+  return {
+    pos: tmpA,
+    look: [lx, ly, lz] as const,
+    focus: THREE.MathUtils.lerp(a.focus, b.focus, t),
+  };
 }
 
 /** env cube edge — sharp enough for facet glints, cheap since it rarely renders */
 export const ENV_RES = 128;
+/**
+ * the metal's own cube: polished gold is a mirror, and up close in a room a
+ * 128 cube's prefiltered reflections went soft and blocky
+ */
+export const JEWEL_ENV_RES = 256;
 
 /**
  * The studio's walls: a soft porcelain tent, bright overhead and falling to a
@@ -99,16 +111,35 @@ const Studio = memo(function Studio({
     fbo.texture.type = THREE.HalfFloatType;
     return { fbo, camera: new THREE.CubeCamera(0.1, 100, fbo) };
   });
+  const [metalRig] = useState(() => {
+    const fbo = new THREE.WebGLCubeRenderTarget(JEWEL_ENV_RES);
+    fbo.texture.type = THREE.HalfFloatType;
+    // before the rings render: their metal is created with it
+    jewelEnv.map = fbo.texture;
+    return { fbo, camera: new THREE.CubeCamera(0.1, 100, fbo) };
+  });
+  const [softbox] = useState(
+    () =>
+      new THREE.MeshBasicMaterial({ color: "#ffffff", toneMapped: false, side: THREE.DoubleSide }),
+  );
+  const extras = useRef<THREE.Group>(null);
+  const fill = useRef<any>(null);
   const last = useRef(new Float32Array(6).fill(-1));
   const frame = useRef(0);
 
   useLayoutEffect(() => {
     scene.environment = rig.fbo.texture;
+    jewelEnv.map = metalRig.fbo.texture;
+    warmTargets.studio = virtual;
     return () => {
+      if (warmTargets.studio === virtual) warmTargets.studio = null;
       scene.environment = null;
+      if (jewelEnv.map === metalRig.fbo.texture) jewelEnv.map = null;
       rig.fbo.dispose();
+      metalRig.fbo.dispose();
+      softbox.dispose();
     };
-  }, [scene, rig]);
+  }, [scene, rig, metalRig, softbox, virtual]);
 
   useFrame(() => {
     const k = (keyLight.current?.material as THREE.MeshBasicMaterial | undefined)?.color;
@@ -120,11 +151,28 @@ const Studio = memo(function Studio({
     if (!first && frame.current % 2) return;
     const v = [k.r, k.g, k.b, a.r, a.g, a.b];
     let moved = first;
-    for (let i = 0; i < 6 && !moved; i++) moved = Math.abs(v[i]! - s[i]!) > 0.004 * Math.max(1, v[i]!);
+    for (let i = 0; i < 6 && !moved; i++)
+      moved = Math.abs(v[i]! - s[i]!) > 0.004 * Math.max(1, v[i]!);
     if (!moved) return;
     // the tent dims with the key light (the room's DARK ↔ SUNLIGHT slider)
-    backdropMaterial.uniforms["gain"]!.value = Math.min(1.2, k.r / 2);
+    const gain = Math.min(1.2, k.r / 2);
+    backdropMaterial.uniforms["gain"]!.value = gain;
     rig.camera.update(gl, virtual);
+    // the metal sees the same tent, plus the cards a jeweller's photographer
+    // sets around it — the shape in a gold reflection is all in its darks
+    const x = extras.current;
+    const f = (fill.current?.material as THREE.MeshBasicMaterial | undefined)?.color;
+    if (x && f) {
+      softbox.color.setScalar(1.6 * gain);
+      // gold mirrors the fill whole: a green floor made the band look patinated,
+      // so the metal sees a warm grey bounce instead
+      fillSaved.copy(f);
+      f.setRGB(0.3, 0.28, 0.26).multiplyScalar(gain);
+      x.visible = true;
+      metalRig.camera.update(gl, virtual);
+      x.visible = false;
+      f.copy(fillSaved);
+    }
     s.set(v);
   });
 
@@ -162,6 +210,7 @@ const Studio = memo(function Studio({
       />
       {/* low fill, faintly Beryl */}
       <Lightformer
+        ref={fill}
         form="rect"
         intensity={0.6}
         color="#2F6D5C"
@@ -169,6 +218,30 @@ const Studio = memo(function Studio({
         rotation={[Math.PI / 2, 0, 0]}
         scale={[8, 6, 1]}
       />
+      {/* for the metal only (see useFrame): flags, the camera's own dark, and
+          two softboxes behind the ring for a clean rim along the band */}
+      <group ref={extras} visible={false}>
+        <mesh position={[0, 0.6, 7]}>
+          <planeGeometry args={[5.5, 3.4]} />
+          <meshBasicMaterial color="#060606" toneMapped={false} side={THREE.DoubleSide} />
+        </mesh>
+        {[-1, 1].map((side) => (
+          <mesh key={side} position={[side * 3.3, 1, -0.7]} rotation={[0, (side * Math.PI) / 2, 0]}>
+            <planeGeometry args={[1.3, 7]} />
+            <meshBasicMaterial color="#050505" toneMapped={false} side={THREE.DoubleSide} />
+          </mesh>
+        ))}
+        {[-1, 1].map((side) => (
+          <mesh
+            key={`box${side}`}
+            position={[side * 2.4, 2.3, -4]}
+            rotation={[0.45, side * -0.55, 0]}
+            material={softbox}
+          >
+            <planeGeometry args={[2.6, 1.3]} />
+          </mesh>
+        ))}
+      </group>
       {/* accent — lerps to the focused stone's atmosphere */}
       <Lightformer
         ref={accent}
@@ -196,13 +269,22 @@ const Effects = memo(function Effects({ mobile }: { mobile: boolean }) {
     [camera, mobile],
   );
   useLayoutEffect(() => () => dof?.dispose(), [dof]);
+  // the passes exist once the composer's own layout effect has run (before ours)
+  const composer = useRef<{ passes: unknown[] } | null>(null);
+  useLayoutEffect(() => {
+    const c = composer.current;
+    warmTargets.composer = c;
+    return () => {
+      if (warmTargets.composer === c) warmTargets.composer = null;
+    };
+  }, [dof]);
 
   useFrame(() => {
     if (dof) dof.focusDist = THREE.MathUtils.lerp(dof.focusDist, stage.focusWorld, 0.08);
   });
 
   return (
-    <EffectComposer enableNormalPass={false} multisampling={0}>
+    <EffectComposer ref={composer as any} enableNormalPass={false} multisampling={0}>
       {dof ? (
         <>
           <primitive object={dof} dispose={null} />
@@ -349,10 +431,17 @@ export const Experience = memo(function Experience({
 
     // ---- focus pull: view depth of whatever the camera is addressing ----
     const focusRing = subject ?? (stage.path <= 0.55 ? rings[0]! : null);
-    if (focusRing) {
+    if (stage.examine && stage.examineFocus > 0) {
+      // the ring in the hand: focus where the visitor has brought it
+      stage.focusWorld = stage.examineFocus;
+    } else if (focusRing) {
       const rise = stage.mode === "room" ? stage.extract * 1.1 * 0.62 : 0;
       tmpC
-        .set(focusRing.position[0], focusRing.position[1] + STONE_LIFT + rise, focusRing.position[2])
+        .set(
+          focusRing.position[0],
+          focusRing.position[1] + STONE_LIFT + rise,
+          focusRing.position[2],
+        )
         .applyMatrix4(camera.matrixWorldInverse);
       stage.focusWorld = Math.max(0.5, -tmpC.z);
     } else {

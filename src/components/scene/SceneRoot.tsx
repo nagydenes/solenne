@@ -1,48 +1,293 @@
-import { Canvas, useThree } from "@react-three/fiber";
-import { OrbitControls, PerformanceMonitor } from "@react-three/drei";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Canvas, useFrame, useThree } from "@react-three/fiber";
+import { PerformanceMonitor } from "@react-three/drei";
+import { useCallback, useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 
 import { rings } from "@/data/rings";
 import { stage } from "@/lib/stage";
-import { ENV_RES, Experience } from "./Experience";
-import { STONE_LIFT } from "./RingModel";
+import { Experience, JEWEL_ENV_RES } from "./Experience";
+import { prebuildRings, STONE_LIFT } from "./RingModel";
+import { shaderMaterialsIn, warmTargets } from "./warm";
+
+const ID = new THREE.Quaternion();
+const qa = new THREE.Quaternion();
+const va = new THREE.Vector3();
+const vb = new THREE.Vector3();
+const vc = new THREE.Vector3();
+/** the examine eye looks a little down onto the ring, from the visitor's side */
+const EYE_DIR = new THREE.Vector3(0.22, 0.42, 2).normalize();
+type View = "RING" | "DIAMOND" | "BOTH";
+/** closest approach per view: near enough to read the claws, not inside them */
+const MIN_DIST: Record<View, number> = { RING: 0.95, DIAMOND: 0.6, BOTH: 1.0 };
+/** radius of what each view shows, around its pivot (world units) */
+const EXTENT: Record<View, number> = { RING: 0.78, DIAMOND: 0.5, BOTH: 0.86 };
+
+/** where the examine pivot sits above a ring's origin, by view (world units) */
+function pivotFor(view: View, extract: number) {
+  const ring = 0.2; // the ring's visual centre, stone seated
+  const stone = STONE_LIFT + extract * 0.68; // the stone, risen out of its seat
+  return view === "RING"
+    ? ring
+    : view === "DIAMOND"
+      ? stone
+      : THREE.MathUtils.lerp(ring, (ring + stone) / 2, extract);
+}
+
+/** a distance that frames the view whole, on any screen shape */
+function fitDistance(view: View, camera: THREE.PerspectiveCamera) {
+  const t = Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2) * Math.min(1, camera.aspect);
+  return (EXTENT[view] / t) * 1.12;
+}
 
 /**
- * Examine mode: orbit around the ring that the room route is showing, not the
- * world origin. Sets the camera on entry so the subject is framed.
+ * Examine mode: the ring in the hand.
+ *
+ * One finger (or the mouse) turns the ring itself, freely, about the screen's
+ * own axes — over the top, underneath, any way at all — so the studio light
+ * runs across the gold and through the stone as when a ring is turned in the
+ * fingers. Pinch or the wheel to come close; two fingers also twist it and
+ * slide it about, as on a map; right-drag pans; a double tap sets it back.
  */
 function ExamineControls({ slug }: { slug: string | null }) {
-  const camera = useThree((s) => s.camera);
-  const target = useMemo(() => {
-    const ring = rings.find((r) => r.slug === slug) ?? rings[0]!;
-    // the risen stone (it lifts 1.1 ring units = 0.68 world out of its seat)
-    return new THREE.Vector3(
-      ring.position[0],
-      ring.position[1] + STONE_LIFT + stage.extract * 0.65,
-      ring.position[2] + 0.2,
-    );
-  }, [slug]);
+  const camera = useThree((s) => s.camera) as THREE.PerspectiveCamera;
+  const gl = useThree((s) => s.gl);
+  const ring = rings.find((r) => r.slug === slug) ?? rings[0]!;
+  const st = useRef({
+    dist: fitDistance(stage.view, camera),
+    goalDist: fitDistance(stage.view, camera),
+    view: stage.view as View,
+    pan: new THREE.Vector3(),
+    goalPan: new THREE.Vector3(),
+    /** angular velocity, world axis × rad/s, for the throw */
+    spin: new THREE.Vector3(),
+    resetting: false,
+    /** when to give the ring a small unprompted turn — "this one moves" */
+    nudgeAt: performance.now() + 900,
+    look: new THREE.Vector3(),
+    entered: false,
+  });
 
   useEffect(() => {
-    camera.position.set(target.x + 0.4, target.y + 0.35, target.z + 2);
-    camera.lookAt(target);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [slug]);
+    const el = gl.domElement;
+    const s = st.current;
+    const pointers = new Map<number, { x: number; y: number }>();
+    let last = 0;
+    let lastTap = 0;
+    let travel = 0;
+    let panning = false;
 
-  return (
-    <OrbitControls
-      makeDefault
-      target={target}
-      enablePan={false}
-      minDistance={1.1}
-      maxDistance={3.2}
-      minPolarAngle={(35 * Math.PI) / 180}
-      maxPolarAngle={(110 * Math.PI) / 180}
-      enableDamping
-      dampingFactor={0.08}
-    />
+    const axes = () => {
+      camera.updateMatrixWorld();
+      const right = va.setFromMatrixColumn(camera.matrixWorld, 0).normalize();
+      const up = vb.setFromMatrixColumn(camera.matrixWorld, 1).normalize();
+      const fwd = vc.setFromMatrixColumn(camera.matrixWorld, 2).normalize().negate();
+      return { right, up, fwd };
+    };
+    /** world units per screen pixel at the pivot */
+    const perPixel = () =>
+      (2 * s.dist * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2)) / el.clientHeight;
+
+    const turnBy = (dx: number, dy: number, dt: number, fling = true) => {
+      const { right, up } = axes();
+      const k = 2.8 / Math.max(320, Math.min(el.clientWidth, el.clientHeight));
+      stage.turn.premultiply(qa.setFromAxisAngle(up, dx * k));
+      stage.turn.premultiply(qa.setFromAxisAngle(right, dy * k));
+      stage.turn.normalize();
+      s.nudgeAt = 0;
+      if (!fling) return;
+      // the throw: a smoothed estimate of how fast it was turning, capped so
+      // a flick carries it on a little, never over onto its back
+      const w = up
+        .multiplyScalar(dx * k)
+        .addScaledVector(right, dy * k)
+        .divideScalar(Math.max(dt, 1 / 60));
+      s.spin.lerp(w, 0.35).clampLength(0, 2.6);
+    };
+    const panBy = (dx: number, dy: number) => {
+      const { right, up } = axes();
+      const k = perPixel();
+      s.goalPan.addScaledVector(right, -dx * k).addScaledVector(up, dy * k);
+      s.goalPan.clampLength(0, 0.9);
+    };
+    const zoomBy = (f: number) => {
+      s.goalDist = THREE.MathUtils.clamp(
+        s.goalDist * f,
+        MIN_DIST[stage.view],
+        fitDistance(stage.view, camera) * 1.8,
+      );
+    };
+    const pair = () => {
+      const [a, b] = [...pointers.values()];
+      return {
+        span: Math.hypot(b!.x - a!.x, b!.y - a!.y),
+        angle: Math.atan2(b!.y - a!.y, b!.x - a!.x),
+        mx: (a!.x + b!.x) / 2,
+        my: (a!.y + b!.y) / 2,
+      };
+    };
+    let prevPair: ReturnType<typeof pair> | null = null;
+
+    const down = (e: PointerEvent) => {
+      s.nudgeAt = 0;
+      el.setPointerCapture(e.pointerId);
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      s.spin.set(0, 0, 0);
+      s.resetting = false;
+      travel = 0;
+      last = performance.now();
+      panning = e.pointerType === "mouse" && (e.button === 2 || e.shiftKey);
+      prevPair = pointers.size === 2 ? pair() : null;
+    };
+    const move = (e: PointerEvent) => {
+      const p = pointers.get(e.pointerId);
+      if (!p) return;
+      const dx = e.clientX - p.x;
+      const dy = e.clientY - p.y;
+      const now = performance.now();
+      const dt = (now - last) / 1000;
+      last = now;
+      travel += Math.abs(dx) + Math.abs(dy);
+      if (pointers.size === 1) {
+        p.x = e.clientX;
+        p.y = e.clientY;
+        if (panning) panBy(dx, dy);
+        else turnBy(dx, dy, dt);
+        return;
+      }
+      p.x = e.clientX;
+      p.y = e.clientY;
+      if (pointers.size !== 2) return;
+      const q = pair();
+      if (prevPair) {
+        if (q.span > 10 && prevPair.span > 10) zoomBy(prevPair.span / q.span);
+        // a twist turns it about the line of sight
+        let da = q.angle - prevPair.angle;
+        if (da > Math.PI) da -= Math.PI * 2;
+        if (da < -Math.PI) da += Math.PI * 2;
+        const { fwd } = axes();
+        stage.turn.premultiply(qa.setFromAxisAngle(fwd, da)).normalize();
+        panBy(q.mx - prevPair.mx, q.my - prevPair.my);
+      }
+      prevPair = q;
+    };
+    const up = (e: PointerEvent) => {
+      if (!pointers.delete(e.pointerId)) return;
+      prevPair = pointers.size === 2 ? pair() : null;
+      // a finger lifted from a pinch: no throw, and don't jump
+      if (pointers.size === 1) s.spin.set(0, 0, 0);
+      if (performance.now() - last > 80) s.spin.set(0, 0, 0);
+      if (pointers.size === 0 && travel < 6) {
+        const now = performance.now();
+        if (now - lastTap < 320) {
+          s.resetting = true;
+          s.goalDist = fitDistance(stage.view, camera);
+          s.goalPan.set(0, 0, 0);
+          s.spin.set(0, 0, 0);
+          lastTap = 0;
+        } else lastTap = now;
+      }
+    };
+    const wheel = (e: WheelEvent) => {
+      e.preventDefault();
+      // keep the page (and its smooth scroller) still
+      e.stopPropagation();
+      s.nudgeAt = 0;
+      // A touchpad pinch arrives as ctrl + wheel, and a mouse wheel in whole
+      // notches: both zoom. A two-finger swipe on a touchpad arrives as fine,
+      // often sideways deltas — that turns the ring, as dragging does.
+      const notch =
+        e.deltaMode !== 0 ||
+        (e.deltaX === 0 && Math.abs(e.deltaY) >= 50 && Number.isInteger(e.deltaY));
+      if (e.ctrlKey) zoomBy(Math.exp(THREE.MathUtils.clamp(e.deltaY, -40, 40) * 0.012));
+      else if (notch) zoomBy(Math.exp(THREE.MathUtils.clamp(e.deltaY, -120, 120) * 0.0016));
+      else {
+        s.spin.set(0, 0, 0);
+        turnBy(-e.deltaX, -e.deltaY, 1 / 60, false);
+      }
+    };
+    const noMenu = (e: Event) => e.preventDefault();
+    const noGesture = (e: Event) => e.preventDefault();
+
+    el.addEventListener("pointerdown", down);
+    el.addEventListener("pointermove", move);
+    el.addEventListener("pointerup", up);
+    el.addEventListener("pointercancel", up);
+    el.addEventListener("wheel", wheel, { passive: false });
+    el.addEventListener("contextmenu", noMenu);
+    // old iOS Safari page-zoom
+    el.addEventListener("gesturestart", noGesture);
+    return () => {
+      el.removeEventListener("pointerdown", down);
+      el.removeEventListener("pointermove", move);
+      el.removeEventListener("pointerup", up);
+      el.removeEventListener("pointercancel", up);
+      el.removeEventListener("wheel", wheel);
+      el.removeEventListener("contextmenu", noMenu);
+      el.removeEventListener("gesturestart", noGesture);
+    };
+  }, [gl, camera]);
+
+  useFrame((_, delta) => {
+    const s = st.current;
+    const dt = Math.min(delta, 0.05);
+
+    // the throw, slowing as a ring does in the fingers
+    const w = s.spin.length();
+    if (w > 0.02) {
+      stage.turn
+        .premultiply(qa.setFromAxisAngle(va.copy(s.spin).divideScalar(w), w * dt))
+        .normalize();
+      s.spin.multiplyScalar(Math.exp(-dt * 5));
+    }
+    if (s.nudgeAt && performance.now() > s.nudgeAt) {
+      // untouched since it opened: a slow quarter-turn's start, then it settles
+      s.spin.set(0, 1.7, 0);
+      s.nudgeAt = 0;
+    }
+    if (s.resetting) {
+      stage.turn.slerp(ID, 1 - Math.exp(-dt * 5));
+      if (stage.turn.angleTo(ID) < 0.002) s.resetting = false;
+    }
+
+    // the pivot follows the view toggle and the stone's rise; a new view is
+    // framed afresh
+    const goalPivot = pivotFor(stage.view, stage.extract);
+    stage.pivot = THREE.MathUtils.lerp(stage.pivot, goalPivot, 1 - Math.exp(-dt * 6));
+    if (s.view !== stage.view) {
+      s.view = stage.view;
+      s.goalDist = fitDistance(stage.view, camera);
+      s.goalPan.set(0, 0, 0);
+    }
+
+    const k = 1 - Math.exp(-dt * 9);
+    s.dist = THREE.MathUtils.lerp(s.dist, s.goalDist, k);
+    s.pan.lerp(s.goalPan, k);
+
+    const target = vb
+      .set(ring.position[0], ring.position[1] + stage.pivot, ring.position[2])
+      .add(s.pan);
+    const goal = vc.copy(EYE_DIR).multiplyScalar(s.dist).add(target);
+    if (!s.entered) {
+      // fly in from wherever the room left the camera, still looking its way
+      camera.getWorldDirection(va);
+      s.look.copy(camera.position).addScaledVector(va, camera.position.distanceTo(target));
+      s.entered = true;
+    }
+    const fly = 1 - Math.exp(-dt * 7);
+    camera.position.lerp(goal, fly);
+    s.look.lerp(target, fly);
+    camera.lookAt(s.look);
+    stage.examineFocus = camera.position.distanceTo(s.look);
+  });
+
+  useEffect(
+    () => () => {
+      stage.examineFocus = 0;
+    },
+    [],
   );
+
+  return null;
 }
 
 /**
@@ -98,7 +343,7 @@ function Warmup({ onReady }: { onReady: () => void }) {
     let compiled: Promise<unknown>;
     try {
       intoTarget(() => {
-        pmrem._setSize(ENV_RES);
+        pmrem._setSize(JEWEL_ENV_RES);
         pmrem._allocateTargets().dispose();
         pmrem.compileCubemapShader();
       });
@@ -112,13 +357,66 @@ function Warmup({ onReady }: { onReady: () => void }) {
       // three's internals moved — skip straight to the scene
       compiled = Promise.resolve();
     }
+    // the post stack: every pass draws into the composer's buffers but the
+    // last, which draws to the screen (another key: output colour space)
+    const toTarget = new THREE.Scene();
+    const toScreen = new THREE.Scene();
+    const tri = new THREE.BufferGeometry()
+      .setAttribute("position", new THREE.Float32BufferAttribute(new Float32Array(9), 3))
+      .setAttribute("uv", new THREE.Float32BufferAttribute(new Float32Array(6), 2));
+    for (const pass of (warmTargets.composer?.passes ?? []) as {
+      renderToScreen?: boolean;
+      fullscreenMaterial?: THREE.Material | null;
+    }[]) {
+      for (const m of shaderMaterialsIn(pass)) {
+        const last = pass.renderToScreen && m === pass.fullscreenMaterial;
+        const mesh = new THREE.Mesh(tri, m);
+        mesh.frustumCulled = false;
+        (last ? toScreen : toTarget).add(mesh);
+      }
+    }
+    const onScreen = <T,>(fn: () => T): T => {
+      const prev = gl.getRenderTarget();
+      gl.setRenderTarget(null);
+      try {
+        return fn();
+      } finally {
+        gl.setRenderTarget(prev);
+      }
+    };
+
     compiled = compiled
-      .then(() => intoTarget(() => gl.compileAsync(scene, camera)))
+      .then(() =>
+        Promise.all([
+          intoTarget(() => gl.compileAsync(scene, camera)),
+          // the studio's own scene, drawn only into the env cubes (no lights)
+          warmTargets.studio && intoTarget(() => gl.compileAsync(warmTargets.studio!, camera)),
+          intoTarget(() => gl.compileAsync(toTarget, camera)),
+          onScreen(() => gl.compileAsync(toScreen, camera)),
+        ]),
+      )
+      .then(async () => {
+        // A program's first use reads back its link log and uniform table —
+        // a synchronous round trip to the GPU process. On the first frame
+        // each one waited behind the env captures and the PMREM filter
+        // (~20 ms apiece, ~0.4 s in all, in one block); done here they cost
+        // less, and two per task keeps every task under the 50 ms mark.
+        const programs = (gl.info.programs ?? []) as unknown as {
+          getUniforms(): unknown;
+          getAttributes(): unknown;
+        }[];
+        for (let i = 0; i < programs.length; i++) {
+          programs[i]!.getUniforms();
+          programs[i]!.getAttributes();
+          if (i % 2 === 1) await new Promise((r) => setTimeout(r, 0));
+        }
+      })
       .catch(() => {});
     // ours can go once the renderer's generator holds the program too
     compiled.finally(() => {
       pmrem.dispose();
       quad.dispose();
+      tri.dispose();
       rt.dispose();
     });
 
@@ -147,6 +445,8 @@ export default function SceneRoot() {
   /** programs compiled — until then the canvas neither draws nor shows */
   const [warm, setWarm] = useState(false);
   const onWarm = useCallback(() => setWarm(true), []);
+  /** ring geometry built (in small tasks) — the scene mounts after it */
+  const [built, setBuilt] = useState(false);
   const [reduced, setReduced] = useState(false);
   /** ceiling, walked down by PerformanceMonitor when the GPU can't hold 60 */
   const [dpr, setDpr] = useState(1.5);
@@ -181,10 +481,13 @@ export default function SceneRoot() {
           : { mode: stage.mode, slug: stage.slug, station },
       );
     }, 140);
+    let live = true;
+    prebuildRings(rings).then(() => live && setBuilt(true));
     const fonts = (document as any).fonts?.ready ?? Promise.resolve();
     fonts.then(() => setTimeout(() => setVisible(true), 120));
 
     return () => {
+      live = false;
       mq.removeEventListener("change", apply);
       window.removeEventListener("pointermove", onMove);
       window.clearInterval(id);
@@ -220,9 +523,11 @@ export default function SceneRoot() {
           onFallback={() => setDpr(1)}
         />
 
-        <Experience mobile={mobile} mode={view.mode} slug={view.slug} station={view.station} />
-        {examine && <ExamineControls slug={view.slug} />}
-        {!warm && <Warmup onReady={onWarm} />}
+        {built && (
+          <Experience mobile={mobile} mode={view.mode} slug={view.slug} station={view.station} />
+        )}
+        {built && examine && <ExamineControls slug={view.slug} />}
+        {built && !warm && <Warmup onReady={onWarm} />}
       </Canvas>
     </div>
   );

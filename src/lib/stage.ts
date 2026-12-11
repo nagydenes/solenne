@@ -1,6 +1,11 @@
+import { Quaternion } from "three";
+
 import { rings } from "@/data/rings";
 
 export type CursorLabel = "" | "VIEW" | "OPEN" | "DRAG";
+
+/** the header's COLLECTION link, clicked on the home page: walk to it */
+export const COLLECTION_EVENT = "solenne:collection";
 
 /**
  * Mutable, non-reactive experience store. GSAP and the pointer listener write
@@ -20,6 +25,14 @@ export const stage = {
   light: 0.72,
   /** 0..1 stone separation in the room route */
   extract: 0,
+  /** the room the visitor just left: the walk resumes at its station */
+  returnTo: null as string | null,
+  /** examine: how the visitor has turned the ring in their hand (world axes) */
+  turn: new Quaternion(),
+  /** examine: height above the ring's origin it turns about, world units */
+  pivot: 0.8,
+  /** examine: the camera's distance to the pivot — the focus pull follows it */
+  examineFocus: 0,
   halo: 0,
   /** other rings dim out in a room */
   soloed: 0,

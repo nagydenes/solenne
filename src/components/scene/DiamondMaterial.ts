@@ -22,11 +22,17 @@ flat varying vec3 vCam;
 flat varying mat3 vRot;
 #include <fog_pars_vertex>
 void main() {
+  // accent stones are instanced: each instance is the same unit stone, placed
+  // and sized by its instance matrix — trace in that stone's own space
+  mat4 m = modelMatrix;
+  #ifdef USE_INSTANCING
+    m = modelMatrix * instanceMatrix;
+  #endif
   vPos = position;
   vNrm = normal;
-  vCam = (inverse(modelMatrix) * vec4(cameraPosition, 1.0)).xyz;
-  vRot = mat3(normalize(modelMatrix[0].xyz), normalize(modelMatrix[1].xyz), normalize(modelMatrix[2].xyz));
-  vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+  vCam = (inverse(m) * vec4(cameraPosition, 1.0)).xyz;
+  vRot = mat3(normalize(m[0].xyz), normalize(m[1].xyz), normalize(m[2].xyz));
+  vec4 mvPosition = viewMatrix * m * vec4(position, 1.0);
   gl_Position = projectionMatrix * mvPosition;
   #include <fog_vertex>
 }`;

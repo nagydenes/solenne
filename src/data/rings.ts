@@ -1,4 +1,5 @@
 import type { Cut } from "@/components/scene/marquise";
+import type { Design, Metal } from "@/components/scene/settings";
 
 export type Ring = {
   slug: string;
@@ -22,6 +23,13 @@ export type Ring = {
     /** body-colour density: how strongly light is tinted on its way through */
     absorb?: number;
   };
+  /** the metalwork around the stone */
+  setting: {
+    design: Design;
+    metal: Metal;
+    /** one line for the ring's page */
+    line: string;
+  };
   atmosphere: {
     room: string;
     roomAlt?: string;
@@ -34,8 +42,6 @@ export type Ring = {
   mythology: string;
   story: string;
 };
-
-export const SETTING_LINE = "HAND-RAISED GOLD · FOUR PRONGS · MADE FOR ONE STONE";
 
 export const rings: Ring[] = [
   {
@@ -51,6 +57,11 @@ export const rings: Ring[] = [
     cut: "ANTIQUE MARQUISE",
     rarity: 97.1,
     stone: { tint: "#F4F2EC", chromaticAberration: 0.08, cut: "antique", absorb: 0.25 },
+    setting: {
+      design: "engraved",
+      metal: "yellow",
+      line: "YELLOW GOLD · MILGRAIN EDGES · SIX CLAWS · MADE FOR ONE STONE",
+    },
     atmosphere: {
       room: "#E9EDF3",
       particles: "#C7D2E4",
@@ -76,6 +87,7 @@ export const rings: Ring[] = [
     cut: "MARQUISE",
     rarity: 98.4,
     stone: { tint: "#F0C6CF", chromaticAberration: 0.05, cut: "brilliant", absorb: 2.4 },
+    setting: { design: "leaf", metal: "rose", line: "ROSE GOLD · SIX MARQUISE LEAVES · SIX CLAWS" },
     atmosphere: {
       room: "#F4E7EA",
       particles: "#DBA7B4",
@@ -101,6 +113,11 @@ export const rings: Ring[] = [
     cut: "MARQUISE STEP CUT",
     rarity: 98.9,
     stone: { tint: "#8FB3D9", chromaticAberration: 0.06, cut: "step", absorb: 1.6 },
+    setting: {
+      design: "stations",
+      metal: "white",
+      line: "PLATINUM · SIX MARQUISE STATIONS · SIX CLAWS",
+    },
     atmosphere: {
       room: "#DEE7F0",
       particles: "#8FB3D9",
@@ -126,6 +143,11 @@ export const rings: Ring[] = [
     cut: "MARQUISE, UNFACETED DOME",
     rarity: 96.8,
     stone: { tint: "#15151A", chromaticAberration: 0.02, dark: true, cut: "cabochon" },
+    setting: {
+      design: "cluster",
+      metal: "yellow",
+      line: "YELLOW GOLD · TEN WHITE DIAMONDS · SIX CLAWS",
+    },
     atmosphere: {
       room: "#BEC0BC",
       particles: "#55565A",
@@ -150,7 +172,18 @@ export const rings: Ring[] = [
     clarity: "SI1",
     cut: "MARQUISE BRILLIANT",
     rarity: 99.2,
-    stone: { tint: "#A8A874", tintAlt: "#8B9985", chromaticAberration: 0.07, cut: "brilliant", absorb: 2 },
+    stone: {
+      tint: "#A8A874",
+      tintAlt: "#8B9985",
+      chromaticAberration: 0.07,
+      cut: "brilliant",
+      absorb: 2,
+    },
+    setting: {
+      design: "vine",
+      metal: "yellow",
+      line: "TWISTED YELLOW GOLD · A VINE OF WHITE DIAMONDS · SIX CLAWS",
+    },
     atmosphere: {
       room: "#EDEAD9",
       roomAlt: "#E0E5E1",
@@ -169,8 +202,7 @@ export const rings: Ring[] = [
 
 export const bySlug = (slug: string) => rings.find((r) => r.slug === slug);
 
-export const specLine = (r: Ring) =>
-  [r.origin, r.carat, r.type].filter(Boolean).join(" · ");
+export const specLine = (r: Ring) => [r.origin, r.carat, r.type].filter(Boolean).join(" · ");
 
 export const fullSpec = (r: Ring) =>
   [r.origin, r.carat, r.type, r.color ? `COLOUR ${r.color}` : null, r.clarity, r.cut]

@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { hover } from "@/components/Cursor";
 import { MuseumLabel } from "@/components/MuseumLabel";
 import { rings } from "@/data/rings";
-import { stage } from "@/lib/stage";
+import { COLLECTION_EVENT, stage } from "@/lib/stage";
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -18,7 +18,8 @@ export const Route = createFileRoute("/")({
       { property: "og:title", content: "SOLENNE — THE FIRST WATER" },
       {
         property: "og:description",
-        content: "Five extraordinary diamonds, five rooms, one visit. An immersive exhibition by the haute joaillerie house SOLENNE.",
+        content:
+          "Five extraordinary diamonds, five rooms, one visit. An immersive exhibition by the haute joaillerie house SOLENNE.",
       },
     ],
   }),
@@ -97,15 +98,7 @@ function Home() {
 
       // plain proxy — GSAP never touches React state or the camera directly
       const proxy = { path: 0 };
-      const tl = gsap.timeline({
-        defaults: { ease: "power1.inOut" },
-        scrollTrigger: {
-          trigger: document.documentElement,
-          start: 0,
-          end: "max",
-          scrub: 0.9,
-        },
-      });
+      const tl = gsap.timeline({ defaults: { ease: "power1.inOut" }, paused: true });
       tl.to(proxy, { path: 1, duration: ARRIVAL_VH });
       for (let i = 1; i <= 4; i++) {
         tl.to(proxy, { path: i + 0.0001, duration: 60, ease: "none" });
@@ -113,6 +106,35 @@ function Home() {
       }
       tl.to(proxy, { path: 5.0001, duration: 60, ease: "none" });
       tl.to(proxy, { path: 6, duration: COLLECTION_VH });
+
+      // Back from a room the walk resumes at that ring's station (mid-hold),
+      // not at the door; sent to #collection, it starts at the collection.
+      // Timeline and scroll are put there before the scroll is bound to the
+      // timeline, so the scrub has nothing to fly through.
+      const back = rings.findIndex((r) => r.slug === stage.returnTo) + 1;
+      stage.returnTo = null;
+      const resume = window.location.hash === "#collection" ? 6 : back;
+      const maxScroll = () => document.documentElement.scrollHeight - window.innerHeight;
+      if (resume > 0) {
+        const at = resume === 6 ? 1 : (ARRIVAL_VH + (resume - 1) * STATION_VH + 30) / tl.duration();
+        tl.progress(at);
+        proxy.path = resume;
+        stage.path = resume;
+        // a fresh Lenis has not measured the page yet and would clamp to 0
+        lenis.resize();
+        window.scrollTo(0, at * maxScroll());
+        lenis.scrollTo(at * maxScroll(), { immediate: true, force: true });
+      }
+      // the header's COLLECTION, clicked here: walk there
+      const toCollection = () => lenis.scrollTo(maxScroll(), { duration: 2.4 });
+      window.addEventListener(COLLECTION_EVENT, toCollection);
+      const scrubbed = ScrollTrigger.create({
+        animation: tl,
+        trigger: document.documentElement,
+        start: 0,
+        end: "max",
+        scrub: 0.9,
+      });
 
       /**
        * Seven of these panels are `fixed inset-0`. A viewport-sized layer at
@@ -185,10 +207,11 @@ function Home() {
       window.addEventListener("resize", onResize);
 
       cleanup = () => {
+        window.removeEventListener(COLLECTION_EVENT, toCollection);
         window.removeEventListener("resize", onResize);
         cancelAnimationFrame(raf);
         clearTimeout(t);
-        tl.scrollTrigger?.kill();
+        scrubbed.kill();
         tl.kill();
         gsap.ticker.remove(ticker);
         lenis.destroy();
@@ -220,7 +243,11 @@ function Home() {
         <span className="reveal-mask mt-4">
           <span
             className="reveal-line display"
-            style={{ color: "var(--ink)", fontSize: "clamp(2.4rem, 9vw, 8rem)", animationDelay: "0.08s" }}
+            style={{
+              color: "var(--ink)",
+              fontSize: "clamp(2.4rem, 9vw, 8rem)",
+              animationDelay: "0.08s",
+            }}
           >
             THE FIRST WATER
           </span>
@@ -228,13 +255,20 @@ function Home() {
         <span className="reveal-mask mt-5">
           <span
             className="reveal-line editorial italic"
-            style={{ color: "var(--ink)", fontSize: "clamp(1.05rem,1.7vw,1.5rem)", animationDelay: "0.16s" }}
+            style={{
+              color: "var(--ink)",
+              fontSize: "clamp(1.05rem,1.7vw,1.5rem)",
+              animationDelay: "0.16s",
+            }}
           >
             Five stones. Five rooms. One visit.
           </span>
         </span>
         <span className="reveal-mask mt-16">
-          <span className="reveal-line mono" style={{ color: "var(--fog)", animationDelay: "0.24s" }}>
+          <span
+            className="reveal-line mono"
+            style={{ color: "var(--fog)", animationDelay: "0.24s" }}
+          >
             SCROLL TO ENTER
           </span>
         </span>
@@ -389,7 +423,10 @@ function ReducedHome() {
       </div>
       <div className="mx-auto mt-32 max-w-[60rem]">
         <div className="h-px w-full" style={{ background: "var(--glass)" }} />
-        <div className="mono flex flex-wrap justify-between gap-3 pt-4" style={{ color: "var(--fog)" }}>
+        <div
+          className="mono flex flex-wrap justify-between gap-3 pt-4"
+          style={{ color: "var(--fog)" }}
+        >
           <span>© SOLENNE</span>
           <span>PLACE VENDÔME — BY APPOINTMENT</span>
           <Clock />
