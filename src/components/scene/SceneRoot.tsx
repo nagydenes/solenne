@@ -22,6 +22,22 @@ const MIN_DIST: Record<View, number> = { RING: 0.95, DIAMOND: 0.6, BOTH: 1.0 };
 /** radius of what each view shows, around its pivot (world units) */
 const EXTENT: Record<View, number> = { RING: 0.78, DIAMOND: 0.5, BOTH: 0.86 };
 
+/**
+ * The canvas pixel ratio: [floor, ceiling]. PerformanceMonitor walks between
+ * them in 0.25 steps.
+ *
+ * Desktop: the screen's own density, up to 1.5, down to 1. (1.5 on a 1×
+ * 1080p screen costs an iGPU its 60 fps while scrolling.)
+ * Phones are 2–3× screens. A fixed 1–1.25 left every rendered pixel 2–3
+ * device pixels wide, the blocky "1997" look. So a phone stays close to its
+ * own density: up to 2, never below 1.5 (or the screen's own, if lower).
+ */
+function pixelRatioRange(mobile: boolean): [number, number] {
+  const device = window.devicePixelRatio || 1;
+  if (!mobile) return [1, THREE.MathUtils.clamp(device, 1, 1.5)];
+  return [Math.min(device, 1.5), Math.min(device, 2)];
+}
+
 /** where the examine pivot sits above a ring's origin, by view (world units) */
 function pivotFor(view: View, extract: number) {
   const ring = 0.2; // the ring's visual centre, stone seated
@@ -448,8 +464,29 @@ export default function SceneRoot() {
   /** ring geometry built (in small tasks) — the scene mounts after it */
   const [built, setBuilt] = useState(false);
   const [reduced, setReduced] = useState(false);
-  /** ceiling, walked down by PerformanceMonitor when the GPU can't hold 60 */
-  const [dpr, setDpr] = useState(1.5);
+  /** pixel ratio, walked down by PerformanceMonitor when the GPU can't hold 60 */
+  const [dpr, setDpr] = useState(2);
+  const [[dprFloor, dprCeiling], setDprRange] = useState<[number, number]>([1, 1.5]);
+  const canvasDpr = THREE.MathUtils.clamp(dpr, dprFloor, dprCeiling);
+  /**
+   * PerformanceMonitor counts every incline as a flip, even one at the
+   * ceiling that changes nothing, so its own `flipflops` fallback fired ~10 s
+   * into any smooth visit and dropped the canvas to its lowest ratio for good.
+   * Only real changes count here: after three reversals the ratio settles on
+   * the lower of the two it was swinging between.
+   */
+  const tune = useRef({ dir: 0, reversals: 0, locked: false });
+  const stepDpr = (dir: 1 | -1) => {
+    const t = tune.current;
+    const next = THREE.MathUtils.clamp(canvasDpr + dir * 0.25, dprFloor, dprCeiling);
+    if (t.locked || next === canvasDpr) return;
+    if (t.dir !== 0 && t.dir !== dir && ++t.reversals >= 3) {
+      t.locked = true;
+      if (dir > 0) return;
+    }
+    t.dir = dir;
+    setDpr(next);
+  };
   const wrap = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -462,6 +499,7 @@ export default function SceneRoot() {
     const apply = () => {
       setMobile(mq.matches);
       stage.mobile = mq.matches;
+      setDprRange(pixelRatioRange(mq.matches));
     };
     apply();
     mq.addEventListener("change", apply);
@@ -508,7 +546,7 @@ export default function SceneRoot() {
       aria-hidden="true"
     >
       <Canvas
-        dpr={Math.min(dpr, mobile ? 1.25 : 1.5)}
+        dpr={canvasDpr}
         frameloop={warm ? "always" : "never"}
         performance={{ min: 0.5 }}
         gl={{ antialias: false, alpha: false, powerPreference: "high-performance" }}
@@ -516,12 +554,7 @@ export default function SceneRoot() {
       >
         {/* the post stack is fillrate-bound — on a weak GPU, drop pixels
             before dropping frames, and stop probing once it settles */}
-        <PerformanceMonitor
-          flipflops={3}
-          onDecline={() => setDpr((d) => Math.max(1, d - 0.25))}
-          onIncline={() => setDpr((d) => Math.min(1.5, d + 0.25))}
-          onFallback={() => setDpr(1)}
-        />
+        <PerformanceMonitor onDecline={() => stepDpr(-1)} onIncline={() => stepDpr(1)} />
 
         {built && (
           <Experience mobile={mobile} mode={view.mode} slug={view.slug} station={view.station} />
