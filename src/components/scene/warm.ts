@@ -9,7 +9,9 @@ import * as THREE from "three";
 export const warmTargets: {
   studio: THREE.Scene | null;
   composer: { passes: unknown[] } | null;
-} = { studio: null, composer: null };
+  /** the floor shadow's offscreen passes (drawn with no lights) */
+  shadow: THREE.Object3D | null;
+} = { studio: null, composer: null, shadow: null };
 
 const skip = (v: object) =>
   v instanceof THREE.Object3D ||

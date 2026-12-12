@@ -407,6 +407,7 @@ function Warmup({ onReady }: { onReady: () => void }) {
           intoTarget(() => gl.compileAsync(scene, camera)),
           // the studio's own scene, drawn only into the env cubes (no lights)
           warmTargets.studio && intoTarget(() => gl.compileAsync(warmTargets.studio!, camera)),
+          warmTargets.shadow && intoTarget(() => gl.compileAsync(warmTargets.shadow!, camera)),
           intoTarget(() => gl.compileAsync(toTarget, camera)),
           onScreen(() => gl.compileAsync(toScreen, camera)),
         ]),

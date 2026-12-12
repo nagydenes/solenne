@@ -1,4 +1,4 @@
-import { ContactShadows, Lightformer } from "@react-three/drei";
+import { Lightformer } from "@react-three/drei";
 import { createPortal, useFrame, useThree } from "@react-three/fiber";
 import { Bloom, EffectComposer } from "@react-three/postprocessing";
 import { memo, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
@@ -11,6 +11,15 @@ import { Particles } from "./Particles";
 import { RingModel, STONE_LIFT } from "./RingModel";
 import { SoftDofEffect } from "./SoftDof";
 import { warmTargets } from "./warm";
+import { FloorShadow, type FloorShadowApi } from "./FloorShadow";
+
+/**
+ * How far below its station a ring's floor lies. The rings' lowest points sit
+ * 0.50–0.62 below the station (with the turn) and Float bobs them ±0.08, so
+ * at its lowest a ring all but touches: the shadow sharpens and darkens as it
+ * sinks and softens as it rises, which is what makes it read as hovering.
+ */
+const FLOOR_DROP = 0.72;
 
 const tmpA = new THREE.Vector3();
 const tmpB = new THREE.Vector3();
@@ -312,8 +321,7 @@ export const Experience = memo(function Experience({
   const scene = useThree((s) => s.scene);
   const accent = useRef<any>(null);
   const keyLight = useRef<any>(null);
-  const shadows = useRef<THREE.Group>(null);
-  const shadowMat = useRef<THREE.MeshBasicMaterial | null>(null);
+  const shadow = useRef<FloorShadowApi>(null);
   const stations = useRef<(THREE.Group | null)[]>([]);
   const goal = useRef(new THREE.Vector3(0, 0.4, 9));
   const lookAt = useRef(new THREE.Vector3(-1.4, 0.3, -2));
@@ -449,22 +457,20 @@ export const Experience = memo(function Experience({
       stage.focusWorld = camera.near + stage.focus * (camera.far - camera.near);
     }
 
-    // ---- one shadow catcher, carried to whichever ring is being addressed ----
+    // ---- one floor shadow, carried to whichever ring is being addressed ----
     // (mounting it per ring meant new render targets on every station change)
+    // The old ring's shadow fades out before the new one's fades in: moved
+    // at once, it would vanish from under a ring still in view.
     const cast = subject ?? active;
-    const sg = shadows.current;
-    if (sg) {
-      sg.position.set(cast.position[0], cast.position[1] - 0.85, cast.position[2]);
-      if (!shadowMat.current) {
-        const plane = sg.children.find((c) => (c as THREE.Mesh).isMesh) as THREE.Mesh | undefined;
-        if (plane) shadowMat.current = plane.material as THREE.MeshBasicMaterial;
-      }
-      if (shadowMat.current) {
-        shadowMat.current.opacity = THREE.MathUtils.lerp(
-          shadowMat.current.opacity,
-          cast.atmosphere.shadow,
-          0.03,
-        );
+    const fs = shadow.current;
+    if (fs) {
+      const caster = stations.current[rings.indexOf(cast)] ?? null;
+      if (fs.caster !== caster && fs.caster && fs.strength > 0.005) {
+        fs.strength = THREE.MathUtils.lerp(fs.strength, 0, 0.2);
+      } else {
+        fs.caster = caster;
+        fs.center.set(cast.position[0], cast.position[1] - FLOOR_DROP, cast.position[2]);
+        fs.strength = THREE.MathUtils.lerp(fs.strength, cast.atmosphere.shadow, 0.03);
       }
     }
 
@@ -509,15 +515,7 @@ export const Experience = memo(function Experience({
         );
       })}
 
-      <ContactShadows
-        ref={shadows}
-        opacity={0.28}
-        blur={2.4}
-        scale={4}
-        far={2}
-        resolution={128}
-        color="#16181A"
-      />
+      <FloorShadow ref={shadow} />
 
       <Effects mobile={mobile} />
     </>
