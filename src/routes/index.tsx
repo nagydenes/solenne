@@ -26,9 +26,20 @@ export const Route = createFileRoute("/")({
   component: Home,
 });
 
-const STATION_VH = 200;
-const ARRIVAL_VH = 150;
-const COLLECTION_VH = 180;
+/**
+ * The walk's lengths, in scroll units. A unit is 1vh, but never more than
+ * 8.6px: a wheel notch is 100px whatever the monitor, so lengths in plain vh
+ * grew with the screen — on a 1440px-tall one a station took ~29 notches, and
+ * the first six of them moved nothing at all. Now a station is about one
+ * phone screen of swiping, or eight or nine notches of the wheel.
+ */
+const STATION = 100;
+/** at each station the walk stands still this long, so the label can be read */
+const HOLD = 25;
+const ARRIVAL = 70;
+const COLLECTION = 80;
+const WALK = ARRIVAL + STATION * 4 + HOLD + COLLECTION;
+const UNIT = "min(1vh, 8.6px)";
 
 /**
  * Its own component: as part of Home, the ticking second re-rendered the whole
@@ -90,22 +101,25 @@ function Home() {
       const ScrollTrigger = stMod.ScrollTrigger ?? stMod.default;
       gsap.registerPlugin(ScrollTrigger);
 
-      const lenis = new Lenis({ lerp: 0.08 });
+      const lenis = new Lenis({ lerp: 0.1 });
       lenis.on("scroll", ScrollTrigger.update);
       const ticker = (time: number) => lenis.raf(time * 1000);
       gsap.ticker.add(ticker);
       gsap.ticker.lagSmoothing(0);
 
       // plain proxy — GSAP never touches React state or the camera directly
+      // Linear: every notch of the wheel moves the walk by the same amount (an
+      // eased walk barely moved for the first notches after each station). The
+      // softness comes from the path's own follow below and the camera's.
       const proxy = { path: 0 };
-      const tl = gsap.timeline({ defaults: { ease: "power1.inOut" }, paused: true });
-      tl.to(proxy, { path: 1, duration: ARRIVAL_VH });
+      const tl = gsap.timeline({ defaults: { ease: "none" }, paused: true });
+      tl.to(proxy, { path: 1, duration: ARRIVAL });
       for (let i = 1; i <= 4; i++) {
-        tl.to(proxy, { path: i + 0.0001, duration: 60, ease: "none" });
-        tl.to(proxy, { path: i + 1, duration: STATION_VH - 60 });
+        tl.to(proxy, { path: i + 0.0001, duration: HOLD });
+        tl.to(proxy, { path: i + 1, duration: STATION - HOLD });
       }
-      tl.to(proxy, { path: 5.0001, duration: 60, ease: "none" });
-      tl.to(proxy, { path: 6, duration: COLLECTION_VH });
+      tl.to(proxy, { path: 5.0001, duration: HOLD });
+      tl.to(proxy, { path: 6, duration: COLLECTION });
 
       // Back from a room the walk resumes at that ring's station (mid-hold),
       // not at the door; sent to #collection, it starts at the collection.
@@ -116,7 +130,7 @@ function Home() {
       const resume = window.location.hash === "#collection" ? 6 : back;
       const maxScroll = () => document.documentElement.scrollHeight - window.innerHeight;
       if (resume > 0) {
-        const at = resume === 6 ? 1 : (ARRIVAL_VH + (resume - 1) * STATION_VH + 30) / tl.duration();
+        const at = resume === 6 ? 1 : (ARRIVAL + (resume - 1) * STATION + HOLD / 2) / tl.duration();
         tl.progress(at);
         proxy.path = resume;
         stage.path = resume;
@@ -133,7 +147,10 @@ function Home() {
         trigger: document.documentElement,
         start: 0,
         end: "max",
-        scrub: 0.9,
+        // no catch-up of its own: Lenis already smooths the wheel, and the
+        // path and the camera each follow softly — a fourth lag on top made
+        // the walk trail the hand by a second and more
+        scrub: true,
       });
 
       /**
@@ -162,9 +179,13 @@ function Home() {
       };
 
       let hotLive: boolean | null = null;
+      let then = performance.now();
 
-      const loop = () => {
-        stage.path += (proxy.path - stage.path) * 0.06;
+      const loop = (now: number) => {
+        // by time, not by frame: at a low frame rate a per-frame step crawled
+        const dt = Math.min(Math.max(now - then, 0), 100) / 1000;
+        then = now;
+        stage.path += (proxy.path - stage.path) * (1 - Math.exp(-dt * 6));
         const p = stage.path;
         stage.station = Math.round(p);
 
@@ -229,7 +250,8 @@ function Home() {
   if (reduced) return <ReducedHome />;
 
   return (
-    <div style={{ height: `${ARRIVAL_VH + STATION_VH * 5 + COLLECTION_VH}vh` }}>
+    // one unit of scroll per unit of the walk: the page is the walk plus one screen
+    <div style={{ height: `calc(${WALK} * ${UNIT} + 100vh)` }}>
       {/* STATION 0 — ARRIVAL */}
       <div
         ref={arrival}

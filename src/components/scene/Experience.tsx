@@ -341,7 +341,7 @@ export const Experience = memo(function Experience({
     [],
   );
 
-  useFrame(() => {
+  useFrame((_, delta) => {
     // ---- pointer sway, always ----
     stage.smooth.x = THREE.MathUtils.lerp(stage.smooth.x, stage.pointer.x, 0.08);
     stage.smooth.y = THREE.MathUtils.lerp(stage.smooth.y, stage.pointer.y, 0.08);
@@ -367,15 +367,18 @@ export const Experience = memo(function Experience({
 
     if (!stage.examine) {
       const sway = mobile ? 0 : 1;
+      // 0.06 a frame at 60 fps, by time: per frame, a slow machine's camera
+      // trailed the scroll by seconds
+      const follow = 1 - Math.exp(-Math.min(delta, 0.1) * 3.7);
       camera.position.lerp(
         tmpB.set(
           goal.current.x + stage.smooth.x * 0.22 * sway,
           goal.current.y + stage.smooth.y * 0.14 * sway,
           goal.current.z,
         ),
-        0.06,
+        follow,
       );
-      look.lerp(lookAt.current, 0.06);
+      look.lerp(lookAt.current, follow);
       camera.lookAt(look);
     }
 
